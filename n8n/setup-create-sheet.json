@@ -1,0 +1,104 @@
+{
+  "name": "Intake agent setup: create the sheet (run once)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Create the demo spreadsheet (run ONCE)\nMakes **Intake agent demo - service requests** in Google Drive, with the tabs **Requests** and **Alerts**.\n\n1. Click **Execute workflow**.\n2. Open the last node and copy **sheetId**.\n3. In n8n, add a Variable **AGENTPLACE_SHEET_ID** with that value.\n\nNo need to publish this workflow.",
+        "height": 260,
+        "width": 520,
+        "color": 4
+      },
+      "id": "73fd21ae-a0b4-5108-aa1c-8162542fc65d",
+      "name": "Note: setup sheet",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -320
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "155e5aad-dd4a-5b77-977c-4e1eabaa593d",
+      "name": "Run it by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n \"properties\": {\n  \"title\": \"Intake agent demo - service requests\",\n  \"timeZone\": \"Etc/UTC\"\n },\n \"sheets\": [\n  {\n   \"properties\": {\n    \"sheetId\": 0,\n    \"title\": \"Requests\",\n    \"gridProperties\": {\n     \"frozenRowCount\": 1\n    }\n   },\n   \"data\": [\n    {\n     \"startRow\": 0,\n     \"startColumn\": 0,\n     \"rowData\": [\n      {\n       \"values\": [\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Request ID\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Received At (UTC)\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Name\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Email\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Phone\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Service\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Preferred Date\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Details\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Fingerprint\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Run ID\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        }\n       ]\n      }\n     ]\n    }\n   ]\n  },\n  {\n   \"properties\": {\n    \"sheetId\": 1,\n    \"title\": \"Alerts\",\n    \"gridProperties\": {\n     \"frozenRowCount\": 1\n    }\n   },\n   \"data\": [\n    {\n     \"startRow\": 0,\n     \"startColumn\": 0,\n     \"rowData\": [\n      {\n       \"values\": [\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Time (UTC)\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Request ID\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Problem\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Error\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        },\n        {\n         \"userEnteredValue\": {\n          \"stringValue\": \"Run ID\"\n         },\n         \"userEnteredFormat\": {\n          \"textFormat\": {\n           \"bold\": true\n          }\n         }\n        }\n       ]\n      }\n     ]\n    }\n   ]\n  }\n ]\n}",
+        "options": {}
+      },
+      "id": "92489978-0aa1-5404-8b31-fec8c3104f19",
+      "name": "Google Sheets: create the demo sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nreturn [{ json: {\n  sheetId: s.spreadsheetId,\n  sheetUrl: s.spreadsheetUrl,\n  tabs: (s.sheets || []).map(x => x.properties.title).join(', '),\n  nextStep: 'Add an n8n Variable named AGENTPLACE_SHEET_ID with this sheetId',\n} }];\n"
+      },
+      "id": "fcc5b061-8d61-5d71-b00e-d51b89298af9",
+      "name": "Copy the sheetId from here",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run it by hand": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: create the demo sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: create the demo sheet": {
+      "main": [
+        [
+          {
+            "node": "Copy the sheetId from here",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "pinData": {}
+}

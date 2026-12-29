@@ -1,0 +1,906 @@
+{
+  "name": "Intake agent: save each request once (DEMO)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Request intake\nThe agent, built on Agentplace, sends each confirmed request here. The workflow saves it **once** in the **Requests** tab and emails me.\n\n**The one rule:** the first row with a request ID wins. After adding a row, the workflow reads the sheet back, and only then replies `received: true`.\n\n| Reply | Meaning |\n|---|---|\n| 200 `saved` | New request, row confirmed |\n| 200 `already_received` | Same ID again: nothing added, no email |\n| 400 `invalid` | A field is missing or wrong |\n| 409 `id_conflict` | Same ID, different details: not dropped, I get an email |\n| 503 `not_saved` | Sheet failed 3 times: I get an email, the agent keeps the ID and can retry |",
+        "height": 460,
+        "width": 660,
+        "color": 5
+      },
+      "id": "58b471b7-1562-5322-8c30-29b5cde41a90",
+      "name": "Note: overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -600
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Retry loop (up to 3 tries)\nIt **looks up the ID again before every try**. If Google saved the row but the reply got lost, the next try finds the row instead of adding a second one.",
+        "height": 160,
+        "width": 560,
+        "color": 7
+      },
+      "id": "62f95e22-acf0-57ea-864c-54418313f80f",
+      "name": "Note: retry loop",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        640,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Set up once\n1. Credential **Agentplace webhook secret** (Header Auth, name `X-Webhook-Secret`).\n2. Variables **AGENTPLACE_SHEET_ID** and **OWNER_EMAIL**.\n3. Tabs **Requests** and **Alerts**, made by the setup workflow.",
+        "height": 180,
+        "width": 480,
+        "color": 4
+      },
+      "id": "094ac8c0-d077-5364-8cb2-1182cdbc43c7",
+      "name": "Note: setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intake-request",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "dcc317e4-ded2-5ceb-b5a2-edeb2fe0d604",
+      "name": "Request from Agentplace",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "e7105691-e9ea-49de-89ba-bd7982b83f1f",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Agentplace webhook secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads the JSON the agent sent and checks it.\nconst body = $input.first().json.body;\nconst b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};\nconst text = v => (v === null || v === undefined || typeof v === 'object') ? '' : String(v).trim();\n\nconst r = {\n  name: text(b.name),\n  email: text(b.email).toLowerCase(),\n  phone: text(b.phone),\n  service: text(b.service),\n  preferred_date: text(b.preferred_date),\n  details: text(b.details),\n};\n\nconst errors = [];\nif (!r.name) errors.push('name is missing');\nif (!r.service) errors.push('service is missing');\nif (!r.email && !r.phone) errors.push('email or phone is missing');\nif (r.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(r.email)) errors.push('email is not a valid address');\nif (r.phone && r.phone.replace(/\\D/g, '').length < 7) errors.push('phone is too short');\nfor (const [field, value] of Object.entries(r)) {\n  const max = field === 'details' ? 5000 : 200;\n  if (value.length > max) errors.push(`${field} is longer than ${max} characters`);\n}\n\n// Fingerprint: a short code made from the details. Same details = same code.\n// Capitals, spaces and punctuation don't change it.\nconst plain = Object.values(r).map(v => v.toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '')).join('|');\nlet h1 = 0xdeadbeef, h2 = 0x41c6ce57;\nfor (const ch of plain) {\n  const c = ch.codePointAt(0);\n  h1 = Math.imul(h1 ^ c, 2654435761);\n  h2 = Math.imul(h2 ^ c, 1597334677);\n}\nconst hex = n => (n >>> 0).toString(16).padStart(8, '0');\nconst fingerprint = hex(h1 ^ (h2 >>> 15)) + hex(h2 ^ (h1 >>> 13));\n\n// Request ID: use the agent's. If it's missing or a placeholder, make one from the\n// fingerprint, so the same details always get the same ID.\nlet request_id = text(b.request_id);\nlet id_made_by = 'agent';\nif (!request_id || /^(undefined|null|none|nan|n\\/a|string|request_?id)$/i.test(request_id)) {\n  request_id = 'AUTO-' + fingerprint;\n  id_made_by = 'workflow';\n}\nif (request_id.length > 100) errors.push('request_id is longer than 100 characters');\n\nreturn [{ json: {\n  ok: errors.length === 0, errors, request_id, id_made_by, ...r, fingerprint,\n  run_id: String($execution.id),\n  received_at: DateTime.utc().toFormat('yyyy-LL-dd HH:mm:ss'),\n} }];\n"
+      },
+      "id": "c7e8b1aa-baef-52f3-ab63-ceb7f8fdce94",
+      "name": "Check the data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "587069ee-a9a7-5f89-9299-4ed9f1a80b56",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2844c832-9027-51ee-af3d-8f250ead934a",
+      "name": "Data OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ received: false, status: 'invalid', request_id: $json.id_made_by === 'agent' ? $json.request_id : null, errors: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "c8c25921-9540-597a-bda2-28528ac715b4",
+      "name": "Reply 400: fix the data",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Counts the tries (1, 2, 3). The loop comes back here after each wait.\nreturn [{ json: { attempt: $runIndex + 1 } }];\n"
+      },
+      "id": "b0171767-164b-565a-bf61-e98a0a7f4c85",
+      "name": "Try number",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ ($vars.AGENTPLACE_SHEET_ID || $env.AGENTPLACE_SHEET_ID) }}/values/{{ encodeURIComponent('Requests!A:J') }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "dca3aaa2-8463-5553-b867-52617d3767d5",
+      "name": "Google Sheets: read requests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decides what to do. The FIRST (highest) row with this request ID wins.\nconst req = $('Check the data').first().json;\nconst all = $input.first().json.values || [];\n\n// Without the header row we can't trust the sheet: treat it as a sheet error.\nif (!all[0] || all[0][0] !== 'Request ID') {\n  return [{ json: { route: 'retry', problem: 'The Requests tab has no \"Request ID\" header in cell A1.' } }];\n}\n\nconst sameId = [];\nall.forEach((row, i) => {\n  if (i > 0 && String(row[0] || '').trim().toLowerCase() === req.request_id.toLowerCase()) {\n    sameId.push({ rowNumber: i + 1, fingerprint: row[8], runId: row[9] });\n  }\n});\nconst first = sameId[0];\n\n// Did this run already add its row?\nlet added = false;\ntry { added = $('Google Sheets: add row').all(0).length > 0; } catch (e) { added = false; }\n\nlet route, problem = '';\nif (!first) {\n  route = added ? 'retry' : 'new';                 // never add a second row in the same run\n  if (added) problem = 'The row was added but could not be found when reading the sheet back.';\n} else if (first.runId === req.run_id) {\n  route = 'saved';                                 // our row is there and it is the first one\n} else if (first.fingerprint !== req.fingerprint) {\n  route = 'conflict';                              // same ID, different details\n} else if (sameId.some(r => r.runId === req.run_id)) {\n  route = 'extra_row';                             // two identical requests at the same moment\n} else {\n  route = 'duplicate';\n}\nconst mine = sameId.find(r => r.runId === req.run_id);\nreturn [{ json: { route, problem, first_row: first ? first.rowNumber : null, my_row: mine ? mine.rowNumber : null, last_row: all.length } }];\n"
+      },
+      "id": "128136b0-e416-5953-aab3-3f3e924ff2a4",
+      "name": "Compare with the sheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "96ee1db8-7059-58e0-af03-d0d9c19b8a02",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "new",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "new"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9ef3d7b3-4f8c-53eb-8dfe-5f14fc5488da",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "saved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "saved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d152f8b0-5f21-5fee-babd-61f1a7b5933e",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "duplicate",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "duplicate"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a60c37cb-8193-5dc7-a660-f052c4dc104b",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "extra_row",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "extra_row"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "2486471d-49d1-5726-8585-e71ebc56d799",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "conflict",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "conflict"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "912ae401-cb6f-57e4-b27b-25d9de160ca1",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "retry",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "retry"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "38af3ba5-1865-59dc-a9c5-3b8a51bf19b8",
+      "name": "What did we find?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1320,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ ($vars.AGENTPLACE_SHEET_ID || $env.AGENTPLACE_SHEET_ID) }}/values/{{ encodeURIComponent('Requests!A1') }}:append",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [ (r => [r.request_id, r.received_at, r.name, r.email, r.phone, r.service, r.preferred_date, r.details, r.fingerprint, r.run_id])($('Check the data').first().json) ] }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "fe2fd815-8010-5af7-8bcc-2a3b8b6599bf",
+      "name": "Google Sheets: add row",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        -400
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ received: true, status: 'saved', duplicate: false, request_id: $('Check the data').first().json.request_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "43524834-405a-5f07-8b2d-b18d39f186b2",
+      "name": "Reply 200: saved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1600,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ ($vars.OWNER_EMAIL || $env.OWNER_EMAIL) }}",
+        "subject": "=New request: {{ $('Check the data').first().json.service }} - {{ $('Check the data').first().json.name }} (DEMO)",
+        "emailType": "text",
+        "message": "=Request ID: {{ $('Check the data').first().json.request_id }}\nName: {{ $('Check the data').first().json.name }}\nEmail: {{ $('Check the data').first().json.email || '-' }}\nPhone: {{ $('Check the data').first().json.phone || '-' }}\nService: {{ $('Check the data').first().json.service }}\nPreferred date: {{ $('Check the data').first().json.preferred_date || '-' }}\nDetails: {{ $('Check the data').first().json.details || '-' }}\nReceived: {{ $('Check the data').first().json.received_at }} UTC\n{{ $('Check the data').first().json.id_made_by === 'workflow' ? '\\nNote: the agent sent no request ID, so the workflow made this one.\\n' : '' }}\nSheet: https://docs.google.com/spreadsheets/d/{{ ($vars.AGENTPLACE_SHEET_ID || $env.AGENTPLACE_SHEET_ID) }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "edb00619-a6c5-5efb-a198-90d15bca7db2",
+      "name": "Email: new request",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1840,
+        -200
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ ($vars.AGENTPLACE_SHEET_ID || $env.AGENTPLACE_SHEET_ID) }}/values/{{ encodeURIComponent('Alerts!A1') }}:append",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "valueInputOption",
+              "value": "RAW"
+            },
+            {
+              "name": "insertDataOption",
+              "value": "INSERT_ROWS"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [ [$('Check the data').first().json.received_at, $('Check the data').first().json.request_id, 'Request saved, but the email was not sent', String(($json.error && $json.error.message) || $json.error || '').slice(0, 500), $('Check the data').first().json.run_id] ] }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "7047bd10-35fb-555a-b8b9-fd8469d7be64",
+      "name": "Google Sheets: log failed email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2080,
+        -100
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ received: true, status: 'already_received', duplicate: true, request_id: $('Check the data').first().json.request_id }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "75b6b761-5cac-50fd-a8bb-2410e9549601",
+      "name": "Reply 200: already received",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1840,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ ($vars.AGENTPLACE_SHEET_ID || $env.AGENTPLACE_SHEET_ID) }}:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ requests: [ { deleteDuplicates: { range: { sheetId: 0, startRowIndex: $json.first_row - 1, endRowIndex: $json.last_row, startColumnIndex: 0, endColumnIndex: 10 }, comparisonColumns: [ { sheetId: 0, dimension: 'COLUMNS', startIndex: 0, endIndex: 1 } ] } } ] }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "de960a05-ed57-5233-a5f2-e003e6b16a30",
+      "name": "Google Sheets: remove extra row",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        120
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5baa57df-355b-5287-8b08-1ce54df9f8e6",
+              "leftValue": "={{ $('Try number').first().json.attempt }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0851d024-f643-5673-a23e-312acacd379c",
+      "name": "Try again?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $('Try number').first().json.attempt * 2 }}"
+      },
+      "id": "9038049f-4d7d-53a6-aaea-01c417df3cbb",
+      "name": "Wait 2 s, then 4 s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        260
+      ],
+      "webhookId": "52d3e280-c061-4adf-9d4f-77dc6fe63927"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepares the reply to the agent and the alert email for me.\nconst req = $('Check the data').first().json;\nconst j = $input.first().json;\n\nif (j.route === 'conflict') {\n  return [{ json: {\n    http_code: 409,\n    reply: { received: false, status: 'id_conflict', request_id: req.request_id,\n      message: 'This request_id is already saved with different details. Use a new request_id to send this as a separate request.' },\n    title: 'Same request ID, different details',\n    explain: `Row ${j.first_row} of the sheet already has this request ID with other details. That row was not changed. ` + (j.my_row\n      ? `Both arrived at the same moment, so the new details below are in row ${j.my_row}, with the same ID.`\n      : 'The new details below are NOT in the sheet.'),\n  } }];\n}\n\nconst e = j.error;\nconst error = j.problem || (typeof e === 'string' ? e : (e && (e.description || e.message))) || 'Unknown error';\nreturn [{ json: {\n  http_code: 503,\n  reply: { received: false, status: 'not_saved', request_id: req.request_id,\n    message: 'The request could not be confirmed. Keep the same request_id and try again.' },\n  title: 'Request NOT saved',\n  explain: `Google Sheets failed 3 times. Last error: ${error}\\nThe agent was told the request is unconfirmed. Fix the sheet, then send the request again with the same ID, or add it by hand.`,\n} }];\n"
+      },
+      "id": "2193e7db-fc95-5e39-98f5-dc470d130e01",
+      "name": "Describe the problem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.reply) }}",
+        "options": {
+          "responseCode": "={{ $json.http_code }}"
+        }
+      },
+      "id": "6bb3dd4f-b047-5b64-91b8-27415f466da2",
+      "name": "Reply 409 or 503: problem",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1840,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ ($vars.OWNER_EMAIL || $env.OWNER_EMAIL) }}",
+        "subject": "=ALERT: {{ $('Describe the problem').first().json.title }} - {{ $('Check the data').first().json.request_id }} (DEMO)",
+        "emailType": "text",
+        "message": "={{ $('Describe the problem').first().json.explain }}\n\nRequest ID: {{ $('Check the data').first().json.request_id }}\nName: {{ $('Check the data').first().json.name }}\nEmail: {{ $('Check the data').first().json.email || '-' }}\nPhone: {{ $('Check the data').first().json.phone || '-' }}\nService: {{ $('Check the data').first().json.service }}\nPreferred date: {{ $('Check the data').first().json.preferred_date || '-' }}\nDetails: {{ $('Check the data').first().json.details || '-' }}\nReceived: {{ $('Check the data').first().json.received_at }} UTC\nn8n run: {{ $execution.id }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a2957533-6fa3-585f-b897-7ae48a999004",
+      "name": "Email: alert me",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2080,
+        420
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": null,
+          "name": "Gmail account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ $('Describe the problem').first().json.title }}: {{ $('Check the data').first().json.request_id }}"
+      },
+      "id": "84d91a4b-8381-57c0-8603-89a2b4e49ad8",
+      "name": "Mark this run as failed",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2320,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Request from Agentplace": {
+      "main": [
+        [
+          {
+            "node": "Check the data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check the data": {
+      "main": [
+        [
+          {
+            "node": "Data OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data OK?": {
+      "main": [
+        [
+          {
+            "node": "Try number",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 400: fix the data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try number": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: read requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: read requests": {
+      "main": [
+        [
+          {
+            "node": "Compare with the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Try again?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with the sheet": {
+      "main": [
+        [
+          {
+            "node": "What did we find?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What did we find?": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: add row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 200: saved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply 200: already received",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets: remove extra row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Describe the problem",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Try again?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: add row": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: read requests",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Try again?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: remove extra row": {
+      "main": [
+        [
+          {
+            "node": "Reply 200: already received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply 200: saved": {
+      "main": [
+        [
+          {
+            "node": "Email: new request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email: new request": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Google Sheets: log failed email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try again?": {
+      "main": [
+        [
+          {
+            "node": "Wait 2 s, then 4 s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Describe the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 2 s, then 4 s": {
+      "main": [
+        [
+          {
+            "node": "Try number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe the problem": {
+      "main": [
+        [
+          {
+            "node": "Reply 409 or 503: problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply 409 or 503: problem": {
+      "main": [
+        [
+          {
+            "node": "Email: alert me",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email: alert me": {
+      "main": [
+        [
+          {
+            "node": "Mark this run as failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "pinData": {}
+}
